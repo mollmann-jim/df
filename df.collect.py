@@ -7,10 +7,18 @@ import sqlite3
 import argparse
 import subprocess
 
+def adapt_datetime(DT):
+    return DT.isoformat()
+
+def convert_datetime(val):
+    return dt.datetime.fromisoformat(val)
+
 class CollectData():
   def __init__(self, DBname, system):
     self.DBname   = DBname
     self.system   = system
+    sqlite3.register_adapter(dt.datetime, adapt_datetime)
+    sqlite3.register_converter("DATETIME", convert_datetime)
     self.DB = sqlite3.connect(DBname)
     self.DB.row_factory = sqlite3.Row
     self.c = None
@@ -19,46 +27,59 @@ class CollectData():
   def initDB(self):
     table = self.system
     self.c = self.DB.cursor()
-    drop = 'DROP TABLE IF EXISTS ' + self.system + ';'
-    self.c.execute(drop)
-    create = \
-      'CREATE TABLE IF NOT EXISTS ' + self.system + '( \n' +\
-      ' timestamp      INTEGER DEFAULT CURRENT_TIMESTAMP, \n' +\
-      ' directory      TEXT,    \n' +\
-      ' rawSize        TEXT,    \n' +\
-      ' size           INTEGER,  \n' +\
-      ' PRIMARY KEY    (timestamp, directory) \n' +\
+    if True:
+      dropU = 'DROP TABLE IF EXISTS usage;'
+      self.c.execute(dropU)
+      dropM = 'DROP TABLE IF EXISTS mounts;'
+      self.c.execute(dropM)
+    createU = \
+      'CREATE TABLE IF NOT EXISTS usage( \n' +\
+      ' timestamp      TIMESTAMP,        \n' +\
+      ' system         TEXT,             \n' +\
+      ' filesystem     TEXT,             \n' +\
+      ' blocks         INTEGER,          \n' +\
+      ' used           INTEGER,          \n' +\
+      ' available      INTEGER,          \n' +\
+      ' percent        INTEGER,          \n' +\
+      ' PRIMARY KEY    (timestamp, system, filesystem) \n' +\
       ' );'
-    #print(create)
-    self.c.execute(create)
+    print(createU)
+    self.c.execute(createU)
+    createM = \
+      'CREATE TABLE IF NOT EXISTS mounts( \n' +\
+      ' first      TIMESTAMP,   \n' +\
+      ' last       TIMESTAMP,   \n' +\
+      ' mount      TEXT         \n' +\
+      ' system     TEXT         \n' +\
+      ' );'
+    print(createM)
+    self.c.execute(createM)
 
-  def UpdateDatabase(self, filename, extractTime):
-    self.filename = filename
+  def UpdateDatabase(self, usage):
+    #self.filename = filename
     suffixConvert = {'K' : 1024, 'M' : 1024**2, 'G' : 1024**3, 'T' : 1024**4}
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
-    fd = open(filename)
-    for line in fd.readlines():
-      (rawSize, directory) = line.rstrip('\n').split(maxsplit=1)
-      if rawSize[0].isdigit():  # ignore error messages
-        multiplier = rawSize[-1]
-        size       = int(rawSize[:-1]) * suffixConvert[multiplier]
+    #fd = open(filename)
+    for dev in usage:
         insert = \
-          'INSERT OR REPLACE INTO ' + self.system + ' \n' \
-          '(timestamp, directory, rawSize, size) \n' \
-          'VALUES(?, ?, ?, ?);'
-        values = [now, directory, rawSize, size]
+          'INSERT OR REPLACE INTO usage             \n' \
+          ' (timestamp, system, filesystem, blocks, \n' \
+          ' used, available, percent )              \n' \
+          ' VALUES(?, ?, ?, ?, ?, ?, ?);'
+        values = [now, self.system, dev,
+                  usage[dev]['blocks'],    usage[dev]['used'],
+                  usage[dev]['available'], usage[dev]['pctUsed']]
         self.c.execute(insert, values)
         self.DB.commit()
-      else:
-        print('MESSAGE:', line.rstrip('\n'))
-
+    
         
   def getDF(self):
     skipFS = ' tmpfs devtmpfs overlay efivarfs none /tmp /run cgmfs /dev/shm udev'
     skipFS = skipFS.replace(' ', ' -x ').split()
     print(skipFS)
     sort   = ['sort', '-k', '1,1', ' -u', '-b']
-    cmd    = ['/bin/df'] + skipFS + ['|'] + sort
+    #cmd    = ['/bin/df'] + skipFS + ['|'] + sort
+    cmd    = ['/bin/df'] + skipFS
     '''
     print(cmd)
     result = doCmd(cmd)
@@ -73,16 +94,22 @@ class CollectData():
       if 'Filesystem' not in line:
         lines.append(line)
     print(lines)
-    return None
+    return lines
 
-
-
-      
-  def timeFromName(self, name):
-    yyyymmdd = '-'.join(name.split('.')[-3].split('-')[0:3])
-    hhmmss = name.split('-')[-1].replace('.', ':')
-    now = dt.datetime.strptime(yyyymmdd + ' ' + hhmmss, '%Y-%m-%d %H:%M:%S')
-    return now
+  def parseDF(self, data):
+    mounts = {}
+    usage  = {}
+    for row in data:
+      print(row)
+      fs, blks, used, avail, pct, mount = row.split()
+      print(fs, used, mount)
+      if fs not in usage:
+        usage[fs] = {'mounts' : []}
+      usage[fs].update({'blocks' : blks, 'used' : used,
+                        'available' : avail, 'pctUsed' : pct})
+      usage[fs]['mounts'].append(mount)
+    pprint.pprint(usage)
+    return usage
 
 def doCmd(command, printFailure = True, debug = False, input = None):
   if debug:
@@ -106,6 +133,7 @@ def doCmd(command, printFailure = True, debug = False, input = None):
 
 def main():
   pp = pprint.PrettyPrinter(indent=4, sort_dicts=False)
+  '''
   parser = argparse.ArgumentParser(description = 'global parms')
   parser.add_argument('-t', '--time', default=False, action='store_true', \
                       help='extract time from filename')
@@ -113,11 +141,13 @@ def main():
   parser.add_argument('input',  help='input file name')
   args = parser.parse_args()
   print(args)
+  '''
 
-  collect = CollectData('/home/jim/tools/df/df.sql', args.system)
+  system  = os.getenv('HOSTNAME')
+  collect = CollectData('/home/jim/tools/df/df.sql', system)
   dfData  = collect.getDF()
-  return
-  collect.UpdateDatabase(args.input, args.time)
+  usage   = collect.parseDF(dfData)
+  collect.UpdateDatabase(usage)
 
   
 if __name__ == '__main__':
