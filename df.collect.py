@@ -14,20 +14,22 @@ def convert_datetime(val):
     return dt.datetime.fromisoformat(val)
 
 class CollectData():
-  def __init__(self, DBname, system):
-    self.DBname   = DBname
-    self.system   = system
+  def __init__(self, DBname, system, drop):
+    self.DBname         = DBname
+    self.system         = system
     sqlite3.register_adapter(dt.datetime, adapt_datetime)
     sqlite3.register_converter("DATETIME", convert_datetime)
-    self.DB = sqlite3.connect(DBname)
+    self.DB             = sqlite3.connect(DBname)
     self.DB.row_factory = sqlite3.Row
-    self.c = None
-    self.initDB()
+    self.c              = None
+    self.initDB(drop)
+    self.macs           = ['mac', 'mac13', 'jaye', 'jayejim']
     
-  def initDB(self):
+  def initDB(self, drop):
     table = self.system
     self.c = self.DB.cursor()
-    if False:
+    print(drop)
+    if drop:
       dropU = 'DROP TABLE IF EXISTS usage;'
       self.c.execute(dropU)
       dropM = 'DROP TABLE IF EXISTS mounts;'
@@ -43,7 +45,7 @@ class CollectData():
       ' percent        INTEGER,           \n' +\
       ' PRIMARY KEY    (timestamp, system, device) \n' +\
       ' );'
-    print(createU)
+    #print(createU)
     self.c.execute(createU)
     createM = \
       'CREATE TABLE IF NOT EXISTS mounts ( \n' +\
@@ -54,14 +56,12 @@ class CollectData():
       ' mount      TEXT,                   \n' +\
       ' system     TEXT                    \n' +\
       ' );'
-    print(createM)
+    #print(createM)
     self.c.execute(createM)
 
   def UpdateDatabase(self, usage):
-    #self.filename = filename
     suffixConvert = {'K' : 1024, 'M' : 1024**2, 'G' : 1024**3, 'T' : 1024**4}
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
-    #fd = open(filename)
     for dev in usage:
         insert = \
           'INSERT OR REPLACE INTO usage             \n' \
@@ -73,18 +73,14 @@ class CollectData():
                   usage[dev]['available'], usage[dev]['pctUsed']]
         self.c.execute(insert, values)
         self.DB.commit()
-        print(dev, usage[dev]['mounts'])
+        #print(dev, usage[dev]['mounts'])
         for mount in usage[dev]['mounts']:
           select = 'SELECT id, first, last FROM mounts      \n' \
             'WHERE device = ? AND mount = ? AND system = ?  \n' \
             'ORDER BY last DESC;'
           values = [dev, mount, self.system]
-          print(select)
-          print(values)
           self.c.execute(select, values)
           result = self.c.fetchone()
-          #print(result, len(result), type(result))
-          print(result, type(result))
           if result is None:
             insupdt = 'INSERT INTO MOUNTS (          \n' \
               'first, last, device, mount, system ) \n' \
@@ -95,34 +91,38 @@ class CollectData():
             insupdt = 'UPDATE MOUNTS SET last = ?  \n' \
               'WHERE id = ? ; '
             values = [now, rec['id']]
-          print(insupdt)
-          print(values)
           self.c.execute(insupdt, values)
           self.DB.commit()
     
         
-  def getDF(self):
-    skipFS = ' tmpfs devtmpfs overlay efivarfs none /tmp /run cgmfs /dev/shm udev'
-    skipFS = skipFS.replace(' ', ' -x ').split()
-    print(skipFS)
-    sort   = ['sort', '-k', '1,1', ' -u', '-b']
+  def getDF(self, ssh):
+    skipFS  = ' tmpfs devtmpfs overlay efivarfs none /tmp /run cgmfs /dev/shm udev'
+    skipFS  = skipFS.replace(' ', ' -x ').split()
+    macOpts = ['-lPk', '|', 'grep', '-v', '-e', 'Time']
+    #print(skipFS)
+    sort    = ['sort', '-k', '1,1', ' -u', '-b']
     #cmd    = ['/bin/df'] + skipFS + ['|'] + sort
-    cmd    = ['/bin/df'] + skipFS
-    '''
-    print(cmd)
-    result = doCmd(cmd)
-    for line in result.stdout.splitlines():
-      print(line)
-    '''
+    if self.system in self.macs:
+      opts  = macOpts
+    else:
+      opts  = skipFS
+    cmd     = ['/bin/df'] + opts
+    if ssh:
+      cmd  = ['ssh', self.system] + cmd
     CMD = ' '.join(cmd)
-    CMD += ' /mnt/*'
+    #
+    #
+    #CMD += ' /mnt/*'
+    #
+    #
     print(CMD)
     result = doCmd(CMD)
     lines = []
     for line in result.stdout.decode('utf-8').splitlines():
+      #print(line)
       if 'Filesystem' not in line:
         lines.append(line)
-    print(lines)
+    #print(lines)
     return lines
 
   def parseDF(self, data):
@@ -130,14 +130,14 @@ class CollectData():
     usage  = {}
     for row in data:
       print(row)
-      fs, blks, used, avail, pct, mount = row.split()
-      print(fs, used, mount)
+      fs, blks, used, avail, pct, mount = row.split(None, 5)
+      #print(fs, used, mount)
       if fs not in usage:
         usage[fs] = {'mounts' : []}
       usage[fs].update({'blocks' : blks, 'used' : used,
                         'available' : avail, 'pctUsed' : pct})
       usage[fs]['mounts'].append(mount)
-    pprint.pprint(usage)
+    #pprint.pprint(usage)
     return usage
 
 def doCmd(command, printFailure = True, debug = False, input = None):
@@ -162,19 +162,21 @@ def doCmd(command, printFailure = True, debug = False, input = None):
 
 def main():
   pp = pprint.PrettyPrinter(indent=4, sort_dicts=False)
-  '''
   parser = argparse.ArgumentParser(description = 'global parms')
-  parser.add_argument('-t', '--time', default=False, action='store_true', \
-                      help='extract time from filename')
-  parser.add_argument('system',  help='system du collected from')
-  parser.add_argument('input',  help='input file name')
+  parser.add_argument('--drop', default=False, action='store_true', \
+                      help='drop SQLite tables')
+  parser.add_argument('system', nargs='?', help='system df collected from')
   args = parser.parse_args()
   print(args)
-  '''
-
-  system  = os.getenv('HOSTNAME')
-  collect = CollectData('/home/jim/tools/df/df.sql', system)
-  dfData  = collect.getDF()
+  
+  if args.system is None:
+    system = os.getenv('HOSTNAME')
+    ssh    = False
+  else:
+    system = args.system
+    ssh    = True
+  collect = CollectData('/home/jim/tools/df/df.sql', system, args.drop)
+  dfData  = collect.getDF(ssh)
   usage   = collect.parseDF(dfData)
   collect.UpdateDatabase(usage)
 
