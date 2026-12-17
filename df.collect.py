@@ -27,30 +27,32 @@ class CollectData():
   def initDB(self):
     table = self.system
     self.c = self.DB.cursor()
-    if True:
+    if False:
       dropU = 'DROP TABLE IF EXISTS usage;'
       self.c.execute(dropU)
       dropM = 'DROP TABLE IF EXISTS mounts;'
       self.c.execute(dropM)
     createU = \
-      'CREATE TABLE IF NOT EXISTS usage( \n' +\
-      ' timestamp      TIMESTAMP,        \n' +\
-      ' system         TEXT,             \n' +\
-      ' filesystem     TEXT,             \n' +\
-      ' blocks         INTEGER,          \n' +\
-      ' used           INTEGER,          \n' +\
-      ' available      INTEGER,          \n' +\
-      ' percent        INTEGER,          \n' +\
-      ' PRIMARY KEY    (timestamp, system, filesystem) \n' +\
+      'CREATE TABLE IF NOT EXISTS usage ( \n' +\
+      ' timestamp      TIMESTAMP,         \n' +\
+      ' system         TEXT,              \n' +\
+      ' device         TEXT,              \n' +\
+      ' blocks         INTEGER,           \n' +\
+      ' used           INTEGER,           \n' +\
+      ' available      INTEGER,           \n' +\
+      ' percent        INTEGER,           \n' +\
+      ' PRIMARY KEY    (timestamp, system, device) \n' +\
       ' );'
     print(createU)
     self.c.execute(createU)
     createM = \
-      'CREATE TABLE IF NOT EXISTS mounts( \n' +\
-      ' first      TIMESTAMP,   \n' +\
-      ' last       TIMESTAMP,   \n' +\
-      ' mount      TEXT         \n' +\
-      ' system     TEXT         \n' +\
+      'CREATE TABLE IF NOT EXISTS mounts ( \n' +\
+      ' id         INTEGER PRIMARY KEY,    \n' +\
+      ' first      TIMESTAMP,              \n' +\
+      ' last       TIMESTAMP,              \n' +\
+      ' device     TEXT,                   \n' +\
+      ' mount      TEXT,                   \n' +\
+      ' system     TEXT                    \n' +\
       ' );'
     print(createM)
     self.c.execute(createM)
@@ -63,7 +65,7 @@ class CollectData():
     for dev in usage:
         insert = \
           'INSERT OR REPLACE INTO usage             \n' \
-          ' (timestamp, system, filesystem, blocks, \n' \
+          ' (timestamp, system, device, blocks,     \n' \
           ' used, available, percent )              \n' \
           ' VALUES(?, ?, ?, ?, ?, ?, ?);'
         values = [now, self.system, dev,
@@ -71,6 +73,32 @@ class CollectData():
                   usage[dev]['available'], usage[dev]['pctUsed']]
         self.c.execute(insert, values)
         self.DB.commit()
+        print(dev, usage[dev]['mounts'])
+        for mount in usage[dev]['mounts']:
+          select = 'SELECT id, first, last FROM mounts      \n' \
+            'WHERE device = ? AND mount = ? AND system = ?  \n' \
+            'ORDER BY last DESC;'
+          values = [dev, mount, self.system]
+          print(select)
+          print(values)
+          self.c.execute(select, values)
+          result = self.c.fetchone()
+          #print(result, len(result), type(result))
+          print(result, type(result))
+          if result is None:
+            insupdt = 'INSERT INTO MOUNTS (          \n' \
+              'first, last, device, mount, system ) \n' \
+              'VALUES(?, ?, ?, ?, ?);'
+            values = [now, now, dev, mount, self.system]
+          else:
+            rec = dict(result)
+            insupdt = 'UPDATE MOUNTS SET last = ?  \n' \
+              'WHERE id = ? ; '
+            values = [now, rec['id']]
+          print(insupdt)
+          print(values)
+          self.c.execute(insupdt, values)
+          self.DB.commit()
     
         
   def getDF(self):
@@ -87,6 +115,7 @@ class CollectData():
       print(line)
     '''
     CMD = ' '.join(cmd)
+    CMD += ' /mnt/*'
     print(CMD)
     result = doCmd(CMD)
     lines = []
